@@ -1,0 +1,8 @@
+CREATE DATABASE IF NOT EXISTS undian_dealer CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE undian_dealer;
+CREATE TABLE admin (id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(60) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, nama_lengkap VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE peserta (id INT AUTO_INCREMENT PRIMARY KEY, no_faktur VARCHAR(100) NOT NULL UNIQUE, nama VARCHAR(150) NOT NULL, kode_kupon VARCHAR(50) NULL UNIQUE, status ENUM('aktif','menang','nonaktif') DEFAULT 'aktif', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(nama), INDEX(status));
+CREATE TABLE hadiah (id INT AUTO_INCREMENT PRIMARY KEY, nama_hadiah VARCHAR(150) NOT NULL, jumlah_kuota INT NOT NULL DEFAULT 1, urutan_undi INT NOT NULL DEFAULT 1, foto_url VARCHAR(255));
+CREATE TABLE pemenang (id INT AUTO_INCREMENT PRIMARY KEY, peserta_id INT NOT NULL, hadiah_id INT NULL, nama_peserta VARCHAR(150) NOT NULL, nama_hadiah VARCHAR(150) NOT NULL DEFAULT 'CBR250RR', tanggal_undi TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_pemenang_peserta(peserta_id), FOREIGN KEY(peserta_id) REFERENCES peserta(id), FOREIGN KEY(hadiah_id) REFERENCES hadiah(id) ON DELETE SET NULL);
+INSERT INTO hadiah(nama_hadiah,jumlah_kuota,urutan_undi,foto_url) VALUES ('Honda CBR250RR',1,1,'/cbr250rr.jpg');
+CREATE TABLE audit_log (id BIGINT AUTO_INCREMENT PRIMARY KEY, admin_username VARCHAR(60) NOT NULL, action VARCHAR(80) NOT NULL, target_id VARCHAR(80) NULL, details JSON NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_audit_created(created_at));
