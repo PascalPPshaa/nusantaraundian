@@ -217,7 +217,10 @@ export default function ArenaPage() {
 
   const loadPeserta = useCallback(async () => {
     try {
-      const r = await fetch("/api/peserta?all=1", { cache: "no-store" });
+      const r = await fetch("/api/peserta?all=1", {
+        cache: "no-store",
+        credentials: "include",
+      });
       if (!r.ok) return;
       const d = await r.json();
       if (Array.isArray(d)) setPesertaList(d);
@@ -253,15 +256,24 @@ export default function ArenaPage() {
 
     const syncHash = () => setAdmin(location.hash === "#admin");
     syncHash();
-    addEventListener("hashchange", syncHash);
+    window.addEventListener("hashchange", syncHash);
 
     const syncLocalConfig = () => setWinnerConfig(readWinnerConfig());
-    addEventListener("storage", syncLocalConfig);
-    addEventListener("winner-config-change", syncLocalConfig);
+    window.addEventListener("storage", syncLocalConfig);
+    window.addEventListener("winner-config-change", syncLocalConfig);
 
     const syncPrize = () => setActivePrize(readGrandPrize());
-    addEventListener("storage", syncPrize);
-    addEventListener(GRAND_PRIZE_EVENT, syncPrize);
+    window.addEventListener("storage", syncPrize);
+    window.addEventListener(GRAND_PRIZE_EVENT, syncPrize);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void syncServerConfig();
+        void loadPeserta();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
 
     // Polling ringan lintas device setiap 4 detik
     const interval = window.setInterval(() => {
@@ -271,11 +283,13 @@ export default function ArenaPage() {
     }, 4000);
 
     return () => {
-      removeEventListener("hashchange", syncHash);
-      removeEventListener("storage", syncLocalConfig);
-      removeEventListener("winner-config-change", syncLocalConfig);
-      removeEventListener("storage", syncPrize);
-      removeEventListener(GRAND_PRIZE_EVENT, syncPrize);
+      window.removeEventListener("hashchange", syncHash);
+      window.removeEventListener("storage", syncLocalConfig);
+      window.removeEventListener("winner-config-change", syncLocalConfig);
+      window.removeEventListener("storage", syncPrize);
+      window.removeEventListener(GRAND_PRIZE_EVENT, syncPrize);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
       window.clearInterval(interval);
     };
   }, [loadPeserta, syncServerConfig]);
@@ -283,7 +297,7 @@ export default function ArenaPage() {
   const handleRaceFinished = async (winner: PesertaItem) => {
     setSaveNotice(null);
 
-    // Ambil konfigurasi terbaru dari server sebelum menyimpan/auto-disable
+    // Ambil konfigurasi terbaru dari server sebelum menyimpan / auto-disable
     const latestRemote = await fetchServerWinnerConfig();
     const effectiveConfig = latestRemote ?? readWinnerConfig();
     const currentPrize = latestRemote?.grandPrizeKey
@@ -308,6 +322,7 @@ export default function ArenaPage() {
       } else if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         const errMsg = String(data?.error || `HTTP ${res.status}`);
+        console.error("Gagal simpan pemenang:", res.status, data);
         setSaveNotice(`Gagal menyimpan pemenang: ${errMsg}`);
       } else {
         localStorage.setItem("nss_winners_updated_at", String(Date.now()));
@@ -339,12 +354,14 @@ export default function ArenaPage() {
       await fetch("/api/peserta/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ confirm: "RESET-AKTIF" }),
       });
     }
     await fetch("/api/peserta/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify({ text: n.join("\n") }),
     });
     await loadPeserta();
