@@ -795,7 +795,12 @@ import {
   fetchServerWinnerConfig,
   saveServerWinnerConfig,
 } from "@/lib/serverWinnerConfig";
-import { readGrandPrize } from "@/lib/grandPrizeConfig";
+import {
+  GRAND_PRIZE_OPTIONS,
+  GrandPrizeKey,
+  readGrandPrize,
+  writeGrandPrize,
+} from "@/lib/grandPrizeConfig";
 
 type P = { id: number; nama: string; no_faktur?: string; status?: string };
 type W = {
@@ -848,6 +853,8 @@ export default function AdminDashboard({
   const [riggedQuery, setRiggedQuery] = useState("");
   const [selectedWinnerId, setSelectedWinnerId] = useState<string>("");
   const [autoDisable, setAutoDisable] = useState(true);
+  const [grandPrizeKey, setGrandPrizeKey] =
+    useState<GrandPrizeKey>("cbr250rr");
   const [configLoaded, setConfigLoaded] = useState(false);
   const [syncNotice, setSyncNotice] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
@@ -880,10 +887,12 @@ export default function AdminDashboard({
       enabled?: boolean;
       winnerId?: string;
       autoDisable?: boolean;
+      grandPrizeKey?: GrandPrizeKey;
     }) => {
       const nextEnabled = overrides?.enabled ?? riggedEnabled;
       const nextWinnerIdStr = overrides?.winnerId ?? selectedWinnerId;
       const nextAutoDisable = overrides?.autoDisable ?? autoDisable;
+      const nextPrizeKey = overrides?.grandPrizeKey ?? grandPrizeKey;
 
       const selected = sortedPeserta.find(
         (p) => String(p.id) === nextWinnerIdStr,
@@ -900,12 +909,12 @@ export default function AdminDashboard({
       };
 
       writeWinnerConfig(nextCfg);
+      writeGrandPrize(nextPrizeKey);
 
       setSavingConfig(true);
-      const activePrize = readGrandPrize();
       const res = await saveServerWinnerConfig({
         ...nextCfg,
-        grandPrizeKey: activePrize.key,
+        grandPrizeKey: nextPrizeKey,
       });
       setSavingConfig(false);
 
@@ -914,20 +923,25 @@ export default function AdminDashboard({
           `Gagal simpan ke server (${res.status}): ${res.error || "cek sesi admin / DB"}`,
         );
       } else {
+        const prizeLabel =
+          GRAND_PRIZE_OPTIONS.find((o) => o.key === nextPrizeKey)?.namaHadiah ||
+          nextPrizeKey;
         setSyncNotice(
-          `Tersimpan ke DB (${nextEnabled ? `ON: ${nextCfg.winnerName || "-"}` : "OFF: ACAK"}).`,
+          `Tersimpan ke DB (${nextEnabled ? `ON: ${nextCfg.winnerName || "-"}` : "OFF: ACAK"} · Hadiah: ${prizeLabel}).`,
         );
       }
     },
-    [riggedEnabled, selectedWinnerId, autoDisable, sortedPeserta],
+    [riggedEnabled, selectedWinnerId, autoDisable, grandPrizeKey, sortedPeserta],
   );
 
   useEffect(() => {
     let active = true;
 
     const localCfg = readWinnerConfig();
+    const localPrize = readGrandPrize();
     setRiggedEnabled(localCfg.enabled);
     setAutoDisable(localCfg.autoDisable);
+    setGrandPrizeKey(localPrize.key);
     if (localCfg.winnerId) setSelectedWinnerId(String(localCfg.winnerId));
 
     fetchServerWinnerConfig().then((remote) => {
@@ -936,6 +950,10 @@ export default function AdminDashboard({
         setRiggedEnabled(remote.enabled);
         setAutoDisable(remote.autoDisable);
         if (remote.winnerId) setSelectedWinnerId(String(remote.winnerId));
+        if (remote.grandPrizeKey) {
+          setGrandPrizeKey(remote.grandPrizeKey);
+          writeGrandPrize(remote.grandPrizeKey);
+        }
         writeWinnerConfig(remote);
       }
       setConfigLoaded(true);
@@ -1302,6 +1320,27 @@ export default function AdminDashboard({
               >
                 <span />
               </button>
+            </div>
+
+            <div className="admin-field-group">
+              <label htmlFor="grand-prize-select">Grand Prize Aktif:</label>
+              <select
+                id="grand-prize-select"
+                className="admin-select"
+                value={grandPrizeKey}
+                onChange={(e) => {
+                  const nextPrize = e.target.value as GrandPrizeKey;
+                  setGrandPrizeKey(nextPrize);
+                  if (configLoaded)
+                    void persistConfigNow({ grandPrizeKey: nextPrize });
+                }}
+              >
+                {GRAND_PRIZE_OPTIONS.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.namaHadiah}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="admin-field-group">

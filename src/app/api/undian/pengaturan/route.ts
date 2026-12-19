@@ -5,16 +5,23 @@ import { guard } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
+type GrandPrizeKey = "cbr250rr" | "icon-matte-black";
+
 const DEFAULT_CONFIG = {
   enabled: false,
   winnerId: null as number | null,
   winnerName: null as string | null,
   autoDisable: true,
-  grandPrizeKey: "cbr250rr" as "cbr250rr" | "icon-matte-black",
+  grandPrizeKey: "cbr250rr" as GrandPrizeKey,
 };
 
-function normalizePrizeKey(val: unknown): "cbr250rr" | "icon-matte-black" {
+function normalizePrizeKey(val: unknown): GrandPrizeKey {
   return val === "icon-matte-black" ? "icon-matte-black" : "cbr250rr";
+}
+
+function parseOptionalPrizeKey(val: unknown): GrandPrizeKey | null {
+  if (val === "cbr250rr" || val === "icon-matte-black") return val;
+  return null;
 }
 
 export async function GET() {
@@ -93,7 +100,7 @@ export async function POST(req: Request) {
       ? body.winnerName.trim()
       : null;
   const autoDisable = body?.autoDisable !== false;
-  const grandPrizeKey = normalizePrizeKey(body?.grandPrizeKey);
+  const grandPrizeKey = parseOptionalPrizeKey(body?.grandPrizeKey);
 
   try {
     await db.query(
@@ -105,13 +112,13 @@ export async function POST(req: Request) {
          auto_disable,
          grand_prize_key
        )
-       VALUES (1, ?, ?, ?, ?, ?)
+       VALUES (1, ?, ?, ?, ?, COALESCE(?, 'cbr250rr'))
        ON DUPLICATE KEY UPDATE
          rigged_enabled = VALUES(rigged_enabled),
          winner_id = VALUES(winner_id),
          winner_name = VALUES(winner_name),
          auto_disable = VALUES(auto_disable),
-         grand_prize_key = VALUES(grand_prize_key)`,
+         grand_prize_key = COALESCE(VALUES(grand_prize_key), grand_prize_key)`,
       [
         enabled ? 1 : 0,
         winnerId,
@@ -121,14 +128,22 @@ export async function POST(req: Request) {
       ],
     );
 
+    const [rows] = await db.query<any[]>(
+      `SELECT rigged_enabled, winner_id, winner_name, auto_disable, grand_prize_key
+       FROM pengaturan_undian
+       WHERE id = 1
+       LIMIT 1`,
+    );
+    const saved = rows?.[0];
+
     return NextResponse.json(
       {
         ok: true,
-        enabled,
-        winnerId,
-        winnerName,
-        autoDisable,
-        grandPrizeKey,
+        enabled: saved ? Boolean(saved.rigged_enabled) : enabled,
+        winnerId: saved?.winner_id !== null && saved?.winner_id !== undefined ? Number(saved.winner_id) : winnerId,
+        winnerName: saved?.winner_name ?? winnerName,
+        autoDisable: saved ? Boolean(saved.auto_disable) : autoDisable,
+        grandPrizeKey: normalizePrizeKey(saved?.grand_prize_key ?? grandPrizeKey),
       },
       {
         headers: {
