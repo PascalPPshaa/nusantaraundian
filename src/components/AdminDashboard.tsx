@@ -1,8 +1,9 @@
 // "use client";
 
-// import { useEffect, useMemo, useState } from "react";
+// import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // import { useRouter } from "next/navigation";
 // import { readWinnerConfig, writeWinnerConfig } from "@/lib/winnerConfig";
+
 
 // type P = { id: number; nama: string; no_faktur?: string; status?: string };
 // type W = {
@@ -68,6 +69,7 @@
 
 //   const [page, setPage] = useState(1);
 //   const perPage = 50;
+//   const loadSeqRef = useRef(0);
 
 //   useEffect(() => {
 //     if (initialList) setPesertaList(initialList);
@@ -90,103 +92,81 @@
 //     };
 //   }, []);
 
-//   const fetchPagedPeserta = async (): Promise<P[]> => {
-//     const collected: P[] = [];
-//     const seenPageSignatures = new Set<string>();
-
-//     for (let p = 1; p <= 500; p++) {
-//       const r = await fetch(
-//         `/api/peserta?page=${p}&limit=${perPage}&pageSize=${perPage}`,
-//         { cache: "no-store" },
-//       );
-//       if (!r.ok) break;
-
-//       const d = await r.json().catch(() => null);
-//       const rows = extractRows(d);
-//       if (rows.length === 0) break;
-
-//       const signature = rows.map((x) => x.id).join(",");
-//       if (seenPageSignatures.has(signature)) break;
-//       seenPageSignatures.add(signature);
-
-//       collected.push(...rows);
-//       if (rows.length < perPage) break;
-//     }
-
-//     return dedupeById(collected);
-//   };
-
-//   const loadPeserta = async () => {
+//   const loadPeserta = useCallback(async (signal?: AbortSignal) => {
+//     const seq = ++loadSeqRef.current;
 //     setLoadingPeserta(true);
 //     try {
-//       const bulkUrls = [
-//         "/api/peserta?all=1",
-//         "/api/peserta?limit=100000",
-//         "/api/peserta?page=1&limit=100000",
-//       ];
+//       const r = await fetch("/api/peserta?all=1", {
+//         cache: "no-store",
+//         signal,
+//       });
 
-//       let bestRows: P[] = [];
-
-//       for (const url of bulkUrls) {
-//         try {
-//           const r = await fetch(url, { cache: "no-store" });
-//           if (!r.ok) continue;
-//           const d = await r.json().catch(() => null);
-//           const rows = dedupeById(extractRows(d));
-//           if (rows.length > bestRows.length) {
-//             bestRows = rows;
-//           }
-//         } catch {
-//           // lanjutkan
+//       if (r.ok) {
+//         const d = await r.json().catch(() => null);
+//         const rows = dedupeById(extractRows(d));
+//         if (seq !== loadSeqRef.current) return;
+//         if (rows.length > 0) {
+//           setPesertaList(rows);
+//           return;
 //         }
 //       }
 
-//       const pagedRows = await fetchPagedPeserta();
-//       if (pagedRows.length > bestRows.length) {
-//         bestRows = pagedRows;
-//       }
-
-//       if (bestRows.length === 0) {
-//         const r = await fetch("/api/peserta", { cache: "no-store" });
-//         if (r.ok) {
-//           const d = await r.json().catch(() => null);
-//           bestRows = dedupeById(extractRows(d));
-//         }
-//       }
-
-//       if (bestRows.length > 0) {
-//         setPesertaList(bestRows);
-//       }
+//       // Fallback sekali saja jika endpoint belum mendukung ?all=1
+//       const fallback = await fetch("/api/peserta?limit=5000", {
+//         cache: "no-store",
+//         signal,
+//       });
+//       if (!fallback.ok) return;
+//       const fd = await fallback.json().catch(() => null);
+//       if (seq !== loadSeqRef.current) return;
+//       setPesertaList(dedupeById(extractRows(fd)));
+//     } catch (err) {
+//       if ((err as { name?: string })?.name === "AbortError") return;
 //     } finally {
-//       setLoadingPeserta(false);
+//       if (seq === loadSeqRef.current) {
+//         setLoadingPeserta(false);
+//       }
 //     }
-//   };
+//   }, []);
 
-//   const loadWinners = async () => {
+//   const loadWinners = useCallback(async (signal?: AbortSignal) => {
 //     try {
-//       const r = await fetch("/api/undian/pemenang", { cache: "no-store" });
+//       const r = await fetch("/api/undian/pemenang", {
+//         cache: "no-store",
+//         signal,
+//       });
 //       if (!r.ok) return;
 //       const d = await r.json();
 //       if (Array.isArray(d)) setWinners(d);
-//     } catch {
-//       // abaikan jika endpoint belum tersedia
+//     } catch (err) {
+//       if ((err as { name?: string })?.name === "AbortError") return;
 //     }
-//   };
+//   }, []);
 
 //   useEffect(() => {
-//     if (!initialList) loadPeserta();
-//     loadWinners();
+//     const controller = new AbortController();
+
+//     if (!initialList) {
+//       void Promise.all([
+//         loadPeserta(controller.signal),
+//         loadWinners(controller.signal),
+//       ]);
+//     } else {
+//       void loadWinners(controller.signal);
+//     }
 
 //     const onStorage = (e: StorageEvent) => {
 //       if (e.key === "nss_winners_updated_at") {
-//         loadWinners();
-//         if (!initialList) loadPeserta();
+//         void loadWinners();
+//         if (!initialList) void loadPeserta();
 //       }
 //     };
 //     window.addEventListener("storage", onStorage);
-//     return () => window.removeEventListener("storage", onStorage);
-//     // eslint-disable-next-line react-hooks/exhaustive-deps
-//   }, [initialList]);
+//     return () => {
+//       controller.abort();
+//       window.removeEventListener("storage", onStorage);
+//     };
+//   }, [initialList, loadPeserta, loadWinners]);
 
 //   const sortedPeserta = useMemo(() => {
 //     return [...pesertaList].sort((a, b) =>
@@ -197,14 +177,12 @@
 //   const filteredPeserta = useMemo(() => {
 //     const q = search.trim().toLowerCase();
 //     if (!q) return sortedPeserta;
-//     return sortedPeserta.filter((p) => p.nama.toLowerCase().includes(q));
+//     return sortedPeserta.filter(
+//       (p) =>
+//         p.nama.toLowerCase().includes(q) ||
+//         (p.no_faktur || "").toLowerCase().includes(q),
+//     );
 //   }, [sortedPeserta, search]);
-
-//   //   const riggedOptions = useMemo(() => {
-//   //     const q = riggedQuery.trim().toLowerCase();
-//   //     if (!q) return sortedPeserta;
-//   //     return sortedPeserta.filter((p) => p.nama.toLowerCase().includes(q));
-//   //   }, [sortedPeserta, riggedQuery]);
 
 //   const riggedOptions = useMemo(() => {
 //     const q = riggedQuery.trim().toLowerCase();
@@ -514,7 +492,7 @@
 //                   className="admin-input"
 //                   value={riggedQuery}
 //                   onChange={(e) => setRiggedQuery(e.target.value)}
-//                   placeholder="Ketik nama untuk mencari & memilih pemenang..."
+//                   placeholder="Ketik nama atau no faktur untuk mencari pemenang..."
 //                 />
 //                 {riggedQuery && (
 //                   <button
@@ -690,7 +668,7 @@
 //               setSearch(e.target.value);
 //               setPage(1);
 //             }}
-//             placeholder="Cari nama peserta di admin..."
+//             placeholder="Cari nama atau no faktur di admin..."
 //           />
 
 //           <div className="admin-list">
@@ -753,6 +731,7 @@
 //         </div>
 //       </div>
 //     </section>
+    
 //   );
 // }
 
@@ -761,6 +740,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readWinnerConfig, writeWinnerConfig } from "@/lib/winnerConfig";
+import {
+  fetchServerWinnerConfig,
+  saveServerWinnerConfig,
+} from "@/lib/serverWinnerConfig";
+import { readGrandPrize } from "@/lib/grandPrizeConfig";
 
 type P = { id: number; nama: string; no_faktur?: string; status?: string };
 type W = {
@@ -814,6 +798,7 @@ export default function AdminDashboard({
   const [selectedWinnerId, setSelectedWinnerId] = useState<string>("");
   const [autoDisable, setAutoDisable] = useState(true);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [syncNotice, setSyncNotice] = useState("");
 
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
@@ -827,23 +812,45 @@ export default function AdminDashboard({
   const [page, setPage] = useState(1);
   const perPage = 50;
   const loadSeqRef = useRef(0);
+  const skipNextServerSaveRef = useRef(true);
 
   useEffect(() => {
     if (initialList) setPesertaList(initialList);
   }, [initialList]);
 
   useEffect(() => {
+    let active = true;
+
+    const localCfg = readWinnerConfig();
+    setRiggedEnabled(localCfg.enabled);
+    setAutoDisable(localCfg.autoDisable);
+    if (localCfg.winnerId) setSelectedWinnerId(String(localCfg.winnerId));
+
+    fetchServerWinnerConfig().then((remote) => {
+      if (!active) return;
+      if (remote) {
+        skipNextServerSaveRef.current = true;
+        setRiggedEnabled(remote.enabled);
+        setAutoDisable(remote.autoDisable);
+        if (remote.winnerId) setSelectedWinnerId(String(remote.winnerId));
+        writeWinnerConfig(remote);
+      }
+      setConfigLoaded(true);
+    });
+
     const syncFromStorage = () => {
       const cfg = readWinnerConfig();
+      skipNextServerSaveRef.current = true;
       setRiggedEnabled(cfg.enabled);
       setAutoDisable(cfg.autoDisable);
       if (cfg.winnerId) setSelectedWinnerId(String(cfg.winnerId));
-      setConfigLoaded(true);
     };
-    syncFromStorage();
+
     window.addEventListener("storage", syncFromStorage);
     window.addEventListener("winner-config-change", syncFromStorage);
+
     return () => {
+      active = false;
       window.removeEventListener("storage", syncFromStorage);
       window.removeEventListener("winner-config-change", syncFromStorage);
     };
@@ -953,16 +960,18 @@ export default function AdminDashboard({
 
   useEffect(() => {
     if (!selectedWinnerId && riggedOptions.length > 0) {
+      skipNextServerSaveRef.current = true;
       setSelectedWinnerId(String(riggedOptions[0].id));
     }
   }, [riggedOptions, selectedWinnerId]);
 
   useEffect(() => {
     if (!configLoaded) return;
+
     const selected = sortedPeserta.find(
       (p) => String(p.id) === selectedWinnerId,
     );
-    writeWinnerConfig({
+    const nextCfg = {
       enabled: riggedEnabled,
       winnerId: selected
         ? selected.id
@@ -971,6 +980,27 @@ export default function AdminDashboard({
           : null,
       winnerName: selected ? selected.nama : null,
       autoDisable,
+    };
+
+    writeWinnerConfig(nextCfg);
+
+    if (skipNextServerSaveRef.current) {
+      skipNextServerSaveRef.current = false;
+      return;
+    }
+
+    const activePrize = readGrandPrize();
+    void saveServerWinnerConfig({
+      ...nextCfg,
+      grandPrizeKey: activePrize.key,
+    }).then((res) => {
+      if (!res.ok && res.status === 401) {
+        setSyncNotice("Sesi admin belum terdeteksi di server (401).");
+      } else if (!res.ok) {
+        setSyncNotice("Gagal menyinkronkan pengaturan ke server.");
+      } else {
+        setSyncNotice("");
+      }
     });
   }, [
     configLoaded,
@@ -1166,7 +1196,7 @@ export default function AdminDashboard({
           <div className="admin-badges">
             <span className="admin-amber">PANEL KONTROL KHUSUS</span>
             <span className="admin-green">
-              ● Sinkron Aktif (Lokal &amp; Tab)
+              ● Sinkron Aktif (Server &amp; Tab)
             </span>
           </div>
           <h1>
@@ -1294,6 +1324,8 @@ export default function AdminDashboard({
                 </p>
               </div>
             </label>
+
+            {syncNotice && <p className="admin-message">{syncNotice}</p>}
           </div>
 
           <div className="admin-card">
@@ -1476,7 +1508,7 @@ export default function AdminDashboard({
           </footer>
 
           <div className="admin-bottom-meta">
-            <small className="admin-sync">Sinkron otomatis antar-tab.</small>
+            <small className="admin-sync">Sinkron otomatis lintas-tab.</small>
             <button
               type="button"
               className="admin-reset-link"
@@ -1488,6 +1520,5 @@ export default function AdminDashboard({
         </div>
       </div>
     </section>
-    
   );
 }
