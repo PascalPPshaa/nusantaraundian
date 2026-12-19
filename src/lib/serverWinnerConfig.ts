@@ -5,9 +5,15 @@ export interface ServerWinnerConfig extends WinnerConfig {
   grandPrizeKey?: GrandPrizeKey;
 }
 
+export interface SaveServerConfigResult {
+  ok: boolean;
+  status: number;
+  error?: string;
+}
+
 export async function fetchServerWinnerConfig(): Promise<ServerWinnerConfig | null> {
   try {
-    const res = await fetch("/api/undian/pengaturan", {
+    const res = await fetch(`/api/undian/pengaturan?_t=${Date.now()}`, {
       cache: "no-store",
       credentials: "include",
     });
@@ -36,7 +42,7 @@ export async function fetchServerWinnerConfig(): Promise<ServerWinnerConfig | nu
 
 export async function saveServerWinnerConfig(
   cfg: ServerWinnerConfig,
-): Promise<{ ok: boolean; status: number }> {
+): Promise<SaveServerConfigResult> {
   try {
     const res = await fetch("/api/undian/pengaturan", {
       method: "POST",
@@ -44,8 +50,13 @@ export async function saveServerWinnerConfig(
       credentials: "include",
       body: JSON.stringify(cfg),
     });
-    return { ok: res.ok, status: res.status };
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: res.ok,
+      status: res.status,
+      error: typeof data?.error === "string" ? data.error : undefined,
+    };
   } catch {
-    return { ok: false, status: 0 };
+    return { ok: false, status: 0, error: "Gagal terhubung ke server" };
   }
 }

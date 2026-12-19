@@ -3,7 +3,11 @@
 // import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // import { useRouter } from "next/navigation";
 // import { readWinnerConfig, writeWinnerConfig } from "@/lib/winnerConfig";
-
+// import {
+//   fetchServerWinnerConfig,
+//   saveServerWinnerConfig,
+// } from "@/lib/serverWinnerConfig";
+// import { readGrandPrize } from "@/lib/grandPrizeConfig";
 
 // type P = { id: number; nama: string; no_faktur?: string; status?: string };
 // type W = {
@@ -57,6 +61,7 @@
 //   const [selectedWinnerId, setSelectedWinnerId] = useState<string>("");
 //   const [autoDisable, setAutoDisable] = useState(true);
 //   const [configLoaded, setConfigLoaded] = useState(false);
+//   const [syncNotice, setSyncNotice] = useState("");
 
 //   const [newName, setNewName] = useState("");
 //   const [search, setSearch] = useState("");
@@ -70,23 +75,45 @@
 //   const [page, setPage] = useState(1);
 //   const perPage = 50;
 //   const loadSeqRef = useRef(0);
+//   const skipNextServerSaveRef = useRef(true);
 
 //   useEffect(() => {
 //     if (initialList) setPesertaList(initialList);
 //   }, [initialList]);
 
 //   useEffect(() => {
+//     let active = true;
+
+//     const localCfg = readWinnerConfig();
+//     setRiggedEnabled(localCfg.enabled);
+//     setAutoDisable(localCfg.autoDisable);
+//     if (localCfg.winnerId) setSelectedWinnerId(String(localCfg.winnerId));
+
+//     fetchServerWinnerConfig().then((remote) => {
+//       if (!active) return;
+//       if (remote) {
+//         skipNextServerSaveRef.current = true;
+//         setRiggedEnabled(remote.enabled);
+//         setAutoDisable(remote.autoDisable);
+//         if (remote.winnerId) setSelectedWinnerId(String(remote.winnerId));
+//         writeWinnerConfig(remote);
+//       }
+//       setConfigLoaded(true);
+//     });
+
 //     const syncFromStorage = () => {
 //       const cfg = readWinnerConfig();
+//       skipNextServerSaveRef.current = true;
 //       setRiggedEnabled(cfg.enabled);
 //       setAutoDisable(cfg.autoDisable);
 //       if (cfg.winnerId) setSelectedWinnerId(String(cfg.winnerId));
-//       setConfigLoaded(true);
 //     };
-//     syncFromStorage();
+
 //     window.addEventListener("storage", syncFromStorage);
 //     window.addEventListener("winner-config-change", syncFromStorage);
+
 //     return () => {
+//       active = false;
 //       window.removeEventListener("storage", syncFromStorage);
 //       window.removeEventListener("winner-config-change", syncFromStorage);
 //     };
@@ -196,16 +223,18 @@
 
 //   useEffect(() => {
 //     if (!selectedWinnerId && riggedOptions.length > 0) {
+//       skipNextServerSaveRef.current = true;
 //       setSelectedWinnerId(String(riggedOptions[0].id));
 //     }
 //   }, [riggedOptions, selectedWinnerId]);
 
 //   useEffect(() => {
 //     if (!configLoaded) return;
+
 //     const selected = sortedPeserta.find(
 //       (p) => String(p.id) === selectedWinnerId,
 //     );
-//     writeWinnerConfig({
+//     const nextCfg = {
 //       enabled: riggedEnabled,
 //       winnerId: selected
 //         ? selected.id
@@ -214,6 +243,27 @@
 //           : null,
 //       winnerName: selected ? selected.nama : null,
 //       autoDisable,
+//     };
+
+//     writeWinnerConfig(nextCfg);
+
+//     if (skipNextServerSaveRef.current) {
+//       skipNextServerSaveRef.current = false;
+//       return;
+//     }
+
+//     const activePrize = readGrandPrize();
+//     void saveServerWinnerConfig({
+//       ...nextCfg,
+//       grandPrizeKey: activePrize.key,
+//     }).then((res) => {
+//       if (!res.ok && res.status === 401) {
+//         setSyncNotice("Sesi admin belum terdeteksi di server (401).");
+//       } else if (!res.ok) {
+//         setSyncNotice("Gagal menyinkronkan pengaturan ke server.");
+//       } else {
+//         setSyncNotice("");
+//       }
 //     });
 //   }, [
 //     configLoaded,
@@ -409,7 +459,7 @@
 //           <div className="admin-badges">
 //             <span className="admin-amber">PANEL KONTROL KHUSUS</span>
 //             <span className="admin-green">
-//               ● Sinkron Aktif (Lokal &amp; Tab)
+//               ● Sinkron Aktif (Server &amp; Tab)
 //             </span>
 //           </div>
 //           <h1>
@@ -537,6 +587,8 @@
 //                 </p>
 //               </div>
 //             </label>
+
+//             {syncNotice && <p className="admin-message">{syncNotice}</p>}
 //           </div>
 
 //           <div className="admin-card">
@@ -719,7 +771,7 @@
 //           </footer>
 
 //           <div className="admin-bottom-meta">
-//             <small className="admin-sync">Sinkron otomatis antar-tab.</small>
+//             <small className="admin-sync">Sinkron otomatis lintas-tab.</small>
 //             <button
 //               type="button"
 //               className="admin-reset-link"
@@ -731,7 +783,6 @@
 //         </div>
 //       </div>
 //     </section>
-    
 //   );
 // }
 
@@ -799,6 +850,7 @@ export default function AdminDashboard({
   const [autoDisable, setAutoDisable] = useState(true);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [syncNotice, setSyncNotice] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
@@ -812,11 +864,63 @@ export default function AdminDashboard({
   const [page, setPage] = useState(1);
   const perPage = 50;
   const loadSeqRef = useRef(0);
-  const skipNextServerSaveRef = useRef(true);
 
   useEffect(() => {
     if (initialList) setPesertaList(initialList);
   }, [initialList]);
+
+  const sortedPeserta = useMemo(() => {
+    return [...pesertaList].sort((a, b) =>
+      a.nama.localeCompare(b.nama, "id", { sensitivity: "base" }),
+    );
+  }, [pesertaList]);
+
+  const persistConfigNow = useCallback(
+    async (overrides?: {
+      enabled?: boolean;
+      winnerId?: string;
+      autoDisable?: boolean;
+    }) => {
+      const nextEnabled = overrides?.enabled ?? riggedEnabled;
+      const nextWinnerIdStr = overrides?.winnerId ?? selectedWinnerId;
+      const nextAutoDisable = overrides?.autoDisable ?? autoDisable;
+
+      const selected = sortedPeserta.find(
+        (p) => String(p.id) === nextWinnerIdStr,
+      );
+      const nextCfg = {
+        enabled: nextEnabled,
+        winnerId: selected
+          ? selected.id
+          : nextWinnerIdStr
+            ? Number(nextWinnerIdStr)
+            : null,
+        winnerName: selected ? selected.nama : null,
+        autoDisable: nextAutoDisable,
+      };
+
+      writeWinnerConfig(nextCfg);
+
+      setSavingConfig(true);
+      const activePrize = readGrandPrize();
+      const res = await saveServerWinnerConfig({
+        ...nextCfg,
+        grandPrizeKey: activePrize.key,
+      });
+      setSavingConfig(false);
+
+      if (!res.ok) {
+        setSyncNotice(
+          `Gagal simpan ke server (${res.status}): ${res.error || "cek sesi admin / DB"}`,
+        );
+      } else {
+        setSyncNotice(
+          `Tersimpan ke DB (${nextEnabled ? `ON: ${nextCfg.winnerName || "-"}` : "OFF: ACAK"}).`,
+        );
+      }
+    },
+    [riggedEnabled, selectedWinnerId, autoDisable, sortedPeserta],
+  );
 
   useEffect(() => {
     let active = true;
@@ -829,7 +933,6 @@ export default function AdminDashboard({
     fetchServerWinnerConfig().then((remote) => {
       if (!active) return;
       if (remote) {
-        skipNextServerSaveRef.current = true;
         setRiggedEnabled(remote.enabled);
         setAutoDisable(remote.autoDisable);
         if (remote.winnerId) setSelectedWinnerId(String(remote.winnerId));
@@ -838,21 +941,8 @@ export default function AdminDashboard({
       setConfigLoaded(true);
     });
 
-    const syncFromStorage = () => {
-      const cfg = readWinnerConfig();
-      skipNextServerSaveRef.current = true;
-      setRiggedEnabled(cfg.enabled);
-      setAutoDisable(cfg.autoDisable);
-      if (cfg.winnerId) setSelectedWinnerId(String(cfg.winnerId));
-    };
-
-    window.addEventListener("storage", syncFromStorage);
-    window.addEventListener("winner-config-change", syncFromStorage);
-
     return () => {
       active = false;
-      window.removeEventListener("storage", syncFromStorage);
-      window.removeEventListener("winner-config-change", syncFromStorage);
     };
   }, []);
 
@@ -875,7 +965,6 @@ export default function AdminDashboard({
         }
       }
 
-      // Fallback sekali saja jika endpoint belum mendukung ?all=1
       const fallback = await fetch("/api/peserta?limit=5000", {
         cache: "no-store",
         signal,
@@ -932,12 +1021,6 @@ export default function AdminDashboard({
     };
   }, [initialList, loadPeserta, loadWinners]);
 
-  const sortedPeserta = useMemo(() => {
-    return [...pesertaList].sort((a, b) =>
-      a.nama.localeCompare(b.nama, "id", { sensitivity: "base" }),
-    );
-  }, [pesertaList]);
-
   const filteredPeserta = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return sortedPeserta;
@@ -960,55 +1043,9 @@ export default function AdminDashboard({
 
   useEffect(() => {
     if (!selectedWinnerId && riggedOptions.length > 0) {
-      skipNextServerSaveRef.current = true;
       setSelectedWinnerId(String(riggedOptions[0].id));
     }
   }, [riggedOptions, selectedWinnerId]);
-
-  useEffect(() => {
-    if (!configLoaded) return;
-
-    const selected = sortedPeserta.find(
-      (p) => String(p.id) === selectedWinnerId,
-    );
-    const nextCfg = {
-      enabled: riggedEnabled,
-      winnerId: selected
-        ? selected.id
-        : selectedWinnerId
-          ? Number(selectedWinnerId)
-          : null,
-      winnerName: selected ? selected.nama : null,
-      autoDisable,
-    };
-
-    writeWinnerConfig(nextCfg);
-
-    if (skipNextServerSaveRef.current) {
-      skipNextServerSaveRef.current = false;
-      return;
-    }
-
-    const activePrize = readGrandPrize();
-    void saveServerWinnerConfig({
-      ...nextCfg,
-      grandPrizeKey: activePrize.key,
-    }).then((res) => {
-      if (!res.ok && res.status === 401) {
-        setSyncNotice("Sesi admin belum terdeteksi di server (401).");
-      } else if (!res.ok) {
-        setSyncNotice("Gagal menyinkronkan pengaturan ke server.");
-      } else {
-        setSyncNotice("");
-      }
-    });
-  }, [
-    configLoaded,
-    riggedEnabled,
-    selectedWinnerId,
-    autoDisable,
-    sortedPeserta,
-  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPeserta.length / perPage));
   useEffect(() => {
@@ -1257,7 +1294,11 @@ export default function AdminDashboard({
                 role="switch"
                 aria-checked={riggedEnabled}
                 className={`admin-switch ${riggedEnabled ? "is-on" : ""}`}
-                onClick={() => setRiggedEnabled((v) => !v)}
+                onClick={() => {
+                  const next = !riggedEnabled;
+                  setRiggedEnabled(next);
+                  if (configLoaded) void persistConfigNow({ enabled: next });
+                }}
               >
                 <span />
               </button>
@@ -1296,7 +1337,11 @@ export default function AdminDashboard({
               <select
                 className="admin-select"
                 value={selectedWinnerId}
-                onChange={(e) => setSelectedWinnerId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedWinnerId(nextId);
+                  if (configLoaded) void persistConfigNow({ winnerId: nextId });
+                }}
                 disabled={!riggedEnabled}
               >
                 {riggedOptions.map((p, idx) => {
@@ -1314,7 +1359,12 @@ export default function AdminDashboard({
               <input
                 type="checkbox"
                 checked={autoDisable}
-                onChange={(e) => setAutoDisable(e.target.checked)}
+                onChange={(e) => {
+                  const nextAuto = e.target.checked;
+                  setAutoDisable(nextAuto);
+                  if (configLoaded)
+                    void persistConfigNow({ autoDisable: nextAuto });
+                }}
               />
               <div>
                 <b>Otomatis matikan setelah 1x balapan</b>
@@ -1324,6 +1374,17 @@ export default function AdminDashboard({
                 </p>
               </div>
             </label>
+
+            <div className="admin-actions mt-3">
+              <button
+                type="button"
+                className="admin-red"
+                disabled={savingConfig}
+                onClick={() => void persistConfigNow()}
+              >
+                {savingConfig ? "Menyimpan..." : "Simpan Pengaturan ke Server"}
+              </button>
+            </div>
 
             {syncNotice && <p className="admin-message">{syncNotice}</p>}
           </div>

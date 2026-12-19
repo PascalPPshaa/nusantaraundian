@@ -29,7 +29,9 @@ export async function GET() {
     const row = rows?.[0];
     if (!row) {
       return NextResponse.json(DEFAULT_CONFIG, {
-        headers: { "Cache-Control": "no-store" },
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
       });
     }
 
@@ -44,13 +46,26 @@ export async function GET() {
         autoDisable: Boolean(row.auto_disable),
         grandPrizeKey: normalizePrizeKey(row.grand_prize_key),
       },
-      { headers: { "Cache-Control": "no-store" } },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      },
     );
-  } catch {
-    return NextResponse.json(DEFAULT_CONFIG, {
-      status: 200,
-      headers: { "Cache-Control": "no-store" },
-    });
+  } catch (err: any) {
+    console.error("GET /api/undian/pengaturan error:", err);
+    return NextResponse.json(
+      {
+        ...DEFAULT_CONFIG,
+        error: err?.message || "Gagal membaca pengaturan dari database",
+      },
+      {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      },
+    );
   }
 }
 
@@ -65,10 +80,14 @@ export async function POST(req: Request) {
 
   const body = await req.json().catch(() => ({}));
   const enabled = Boolean(body?.enabled);
-  const winnerId =
-    body?.winnerId !== null && body?.winnerId !== undefined && body?.winnerId !== ""
+  const rawWinnerId =
+    body?.winnerId !== null &&
+    body?.winnerId !== undefined &&
+    body?.winnerId !== ""
       ? Number(body.winnerId)
       : null;
+  const winnerId =
+    rawWinnerId !== null && Number.isFinite(rawWinnerId) ? rawWinnerId : null;
   const winnerName =
     typeof body?.winnerName === "string" && body.winnerName.trim()
       ? body.winnerName.trim()
@@ -76,40 +95,52 @@ export async function POST(req: Request) {
   const autoDisable = body?.autoDisable !== false;
   const grandPrizeKey = normalizePrizeKey(body?.grandPrizeKey);
 
-  await db.query(
-    `INSERT INTO pengaturan_undian (
-       id,
-       rigged_enabled,
-       winner_id,
-       winner_name,
-       auto_disable,
-       grand_prize_key
-     )
-     VALUES (1, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       rigged_enabled = VALUES(rigged_enabled),
-       winner_id = VALUES(winner_id),
-       winner_name = VALUES(winner_name),
-       auto_disable = VALUES(auto_disable),
-       grand_prize_key = VALUES(grand_prize_key)`,
-    [
-      enabled ? 1 : 0,
-      Number.isFinite(winnerId) ? winnerId : null,
-      winnerName,
-      autoDisable ? 1 : 0,
-      grandPrizeKey,
-    ],
-  );
+  try {
+    await db.query(
+      `INSERT INTO pengaturan_undian (
+         id,
+         rigged_enabled,
+         winner_id,
+         winner_name,
+         auto_disable,
+         grand_prize_key
+       )
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         rigged_enabled = VALUES(rigged_enabled),
+         winner_id = VALUES(winner_id),
+         winner_name = VALUES(winner_name),
+         auto_disable = VALUES(auto_disable),
+         grand_prize_key = VALUES(grand_prize_key)`,
+      [
+        enabled ? 1 : 0,
+        winnerId,
+        winnerName,
+        autoDisable ? 1 : 0,
+        grandPrizeKey,
+      ],
+    );
 
-  return NextResponse.json(
-    {
-      ok: true,
-      enabled,
-      winnerId: Number.isFinite(winnerId) ? winnerId : null,
-      winnerName,
-      autoDisable,
-      grandPrizeKey,
-    },
-    { headers: { "Cache-Control": "no-store" } },
-  );
+    return NextResponse.json(
+      {
+        ok: true,
+        enabled,
+        winnerId,
+        winnerName,
+        autoDisable,
+        grandPrizeKey,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      },
+    );
+  } catch (err: any) {
+    console.error("POST /api/undian/pengaturan error:", err);
+    return NextResponse.json(
+      { error: err?.message || "Gagal menyimpan pengaturan ke database" },
+      { status: 500 },
+    );
+  }
 }
