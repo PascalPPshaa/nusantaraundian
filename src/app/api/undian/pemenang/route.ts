@@ -403,3 +403,48 @@ export async function POST(req: Request) {
     conn.release();
   }
 }
+
+export async function DELETE(req: Request) {
+  const g = guard(req, 20);
+  if (g) return g;
+
+  const admin = await currentAdmin();
+  if (!admin) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    // Kembalikan status peserta yang sempat MENANG menjadi aktif/belum menang
+    await conn.query(
+      `UPDATE peserta p
+       INNER JOIN pemenang w ON w.peserta_id = p.id
+       SET p.status = 'AKTIF'`,
+    );
+
+    await conn.query(`DELETE FROM pemenang`);
+
+    await conn.commit();
+
+    return NextResponse.json(
+      { ok: true },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      },
+    );
+  } catch (err: any) {
+    await conn.rollback().catch(() => {});
+    console.error("DELETE /api/undian/pemenang error:", err);
+    return NextResponse.json(
+      { error: err?.message || "Gagal menghapus riwayat juara" },
+      { status: 500 },
+    );
+  } finally {
+    conn.release();
+  }
+}
+
