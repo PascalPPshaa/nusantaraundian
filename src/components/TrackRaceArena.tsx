@@ -1474,6 +1474,7 @@ export default function TrackRaceArena({
   const raf = useRef<number | null>(null);
   const raceSeqRef = useRef(0);
   const reportedRaceSeqRef = useRef(0);
+  const forcedLockedAt95Ref = useRef(false);
   const surgeTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>(
     {},
   );
@@ -1510,6 +1511,7 @@ export default function TrackRaceArena({
   function resetVisualPositions(count: number) {
     prevTopsRef.current = [];
     prevSlotByLaneRef.current = {};
+    forcedLockedAt95Ref.current = false;
     setSurgeLanes({});
     for (let i = 0; i < count; i++) {
       const bar = barRefs.current[i];
@@ -1627,6 +1629,7 @@ export default function TrackRaceArena({
     if (!pesertaList.length || status === "Balapan") return;
     if (raf.current) cancelAnimationFrame(raf.current);
     raceSeqRef.current += 1;
+    forcedLockedAt95Ref.current = false;
 
     const forcedTarget = hasForcedConfig
       ? findForcedParticipant(pesertaList, forcedWinnerId, forcedWinnerName)
@@ -1689,8 +1692,11 @@ export default function TrackRaceArena({
         );
 
         if (isLeadLane) {
-          const pullToFinish = smoothStep(0.72, 1, t);
+          const pullToFinish = smoothStep(0.68, 0.96, t);
           progress = progress * (1 - pullToFinish) + 100 * pullToFinish;
+          if (t >= 0.95) {
+            progress = Math.max(progress, 95 + ((t - 0.95) / 0.05) * 5);
+          }
           if (t >= 1) progress = 100;
         } else if (t >= 1) {
           progress = Math.min(97.5, Math.max(prevProgress[i], progress));
@@ -1701,7 +1707,7 @@ export default function TrackRaceArena({
         progresses[i] = progress;
 
         const targetScore = isLeadLane
-          ? progress + wave * 0.9 + smoothStep(0.72, 1, t) * 40
+          ? progress + wave * 0.9 + smoothStep(0.68, 0.96, t) * 45
           : progress + wave * 0.9;
 
         smoothedScores[i] += (targetScore - smoothedScores[i]) * 0.08;
@@ -1723,7 +1729,19 @@ export default function TrackRaceArena({
         }
       }
 
-      const reorderInterval = t < 0.95 ? 700 : 320;
+      if (
+        Boolean(forcedTarget) &&
+        (progresses[leadLaneIndex] ?? 0) >= 95
+      ) {
+        forcedLockedAt95Ref.current = true;
+      }
+
+      const reorderInterval = forcedLockedAt95Ref.current
+        ? 180
+        : t < 0.95
+          ? 700
+          : 320;
+
       if (now - lastReorder >= reorderInterval || t >= 1) {
         lastReorder = now;
 
@@ -1731,7 +1749,7 @@ export default function TrackRaceArena({
           const base =
             curr.length === configs.length ? [...curr] : initialOrder;
 
-          if (t >= 1) {
+          if (forcedLockedAt95Ref.current || t >= 1) {
             if (forcedTarget) {
               const rest = base.filter((idx) => idx !== leadLaneIndex);
               return [leadLaneIndex, ...rest];
@@ -1760,7 +1778,7 @@ export default function TrackRaceArena({
       if (now - lastUiUpdate >= 90 || t >= 1) {
         lastUiUpdate = now;
         const leaderIdx =
-          t >= 1 && forcedTarget
+          (forcedLockedAt95Ref.current || t >= 1) && forcedTarget
             ? leadLaneIndex
             : rankScores.reduce(
                 (bestIdx, val, idx) =>
@@ -1768,7 +1786,7 @@ export default function TrackRaceArena({
                 0,
               );
         setLeader(
-          t >= 1 && forcedTarget
+          (forcedLockedAt95Ref.current || t >= 1) && forcedTarget
             ? forcedTarget.nama
             : configs[leaderIdx]?.peserta.nama ?? "-",
         );
@@ -1873,8 +1891,7 @@ export default function TrackRaceArena({
               if (!p) return null;
               const isWinner =
                 status === "Selesai" &&
-                (winner?.id === p.id ||
-                  (hasForcedConfig && slotPos === 0));
+                (winner?.id === p.id || (hasForcedConfig && slotPos === 0));
               const isSurging = Boolean(surgeLanes[laneIdx]);
               return (
                 <div
