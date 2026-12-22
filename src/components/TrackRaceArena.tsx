@@ -534,7 +534,7 @@ export default function TrackRaceArena({
       const pill = pillRefs.current[i];
       const label = pillLabelRefs.current[i];
       if (bar) {
-        bar.style.transform = "translate3d(0px, 0px, 0) scaleX(0)";
+        bar.style.transform = "scaleX(0)";
         bar.style.opacity = "1";
       }
       if (pill) {
@@ -543,7 +543,7 @@ export default function TrackRaceArena({
       }
       if (label) {
         if (list[i]) label.textContent = list[i].nama;
-        label.style.transform = "translate3d(0px, 0px, 0)";
+        label.style.transform = "none";
         label.style.opacity = "1";
       }
     }
@@ -624,8 +624,7 @@ export default function TrackRaceArena({
 
       const progresses = [...rawProgresses];
 
-      // Koreografi bertahap untuk pemenang pilihan admin:
-      // 40% -> posisi #8, 60% -> posisi #5, 80% -> posisi #3, 90%+ -> posisi #1 (100%)
+      // Koreografi bertahap: 40% -> #8, 60% -> #5, 80% -> #3, 90%+ -> #1 (100%)
       if (forcedTarget) {
         const othersSortedDesc = rawProgresses
           .filter((_, idx) => idx !== dramaLaneIndex)
@@ -640,39 +639,19 @@ export default function TrackRaceArena({
           progresses[dramaLaneIndex] = Math.min(rawProgresses[dramaLaneIndex], p8);
         } else if (t < 0.6) {
           const u = smoothStep(0.4, 0.54, t);
-          const target = p8 + (p5 - p8) * u;
-          progresses[dramaLaneIndex] = target;
+          progresses[dramaLaneIndex] = p8 + (p5 - p8) * u;
         } else if (t < 0.8) {
           const u = smoothStep(0.6, 0.74, t);
-          const target = p5 + (p3 - p5) * u;
-          progresses[dramaLaneIndex] = target;
+          progresses[dramaLaneIndex] = p5 + (p3 - p5) * u;
         } else if (t < 0.9) {
           const u = smoothStep(0.8, 0.88, t);
           const p1Preview = Math.min(96, maxOther + 1.2);
-          const target = p3 + (p1Preview - p3) * u;
-          progresses[dramaLaneIndex] = target;
+          progresses[dramaLaneIndex] = p3 + (p1Preview - p3) * u;
         } else {
           const u = smoothStep(0.9, 1, t);
           const start1 = Math.max(progresses[dramaLaneIndex], maxOther + 1.5);
           progresses[dramaLaneIndex] =
             t >= 1 ? 100 : Math.min(100, start1 + (100 - start1) * u);
-        }
-      }
-
-      // Hitung intensitas slide-up perlahan di tiap checkpoint (40%, 60%, 80%, 90%)
-      let dramaSlideAmount = 0;
-      let dramaRevealName = false;
-
-      if (forcedTarget && t >= 0.4) {
-        dramaRevealName = true;
-        if (t < 0.6) {
-          dramaSlideAmount = smoothStep(0.4, 0.56, t);
-        } else if (t < 0.8) {
-          dramaSlideAmount = smoothStep(0.6, 0.76, t);
-        } else if (t < 0.9) {
-          dramaSlideAmount = smoothStep(0.8, 0.89, t);
-        } else {
-          dramaSlideAmount = smoothStep(0.9, 0.99, t);
         }
       }
 
@@ -686,39 +665,29 @@ export default function TrackRaceArena({
         const label = pillLabelRefs.current[i];
 
         const isDrama = Boolean(forcedTarget) && i === dramaLaneIndex;
-
-        // Efek slide-up perlahan dari bawah pada progress bar track (membawa nama pemenang)
-        const liftPx = isDrama ? (1 - dramaSlideAmount) * 26 : 0;
-        const barOpacity = isDrama ? 0.45 + 0.55 * dramaSlideAmount : 1;
+        const dramaRevealName = isDrama && t >= 0.4;
 
         if (bar) {
-          bar.style.transform = `translate3d(0px, ${(-liftPx).toFixed(1)}px, 0) scaleX(${progress / 100})`;
-          bar.style.opacity = String(barOpacity);
+          bar.style.transform = `scaleX(${progress / 100})`;
+          bar.style.opacity = isDrama && t >= 0.4 ? "1" : "0.92";
         }
 
         if (label) {
-          label.textContent =
-            isDrama && dramaRevealName ? forcedTarget!.nama : cfg.peserta.nama;
-          label.style.transform = isDrama
-            ? `translate3d(0px, ${liftPx.toFixed(1)}px, 0)`
-            : "translate3d(0px, 0px, 0)";
-          label.style.opacity = isDrama
-            ? String(0.35 + 0.65 * dramaSlideAmount)
-            : "1";
+          label.textContent = dramaRevealName
+            ? forcedTarget!.nama
+            : cfg.peserta.nama;
         }
 
         if (pill && track) {
           const maxX = Math.max(0, track.clientWidth - pill.offsetWidth - 4);
           const x = (progress / 100) * maxX;
-          const pillLiftOffset = isDrama ? -liftPx * 0.65 : 0;
-          pill.style.transform = `translate3d(${x.toFixed(1)}px, calc(-50% + ${pillLiftOffset.toFixed(1)}px), 0)`;
-          pill.style.opacity = String(barOpacity);
+          // Tetap di tengah vertikal (-50%) agar tidak pernah terpotong overflow-hidden
+          pill.style.transform = `translate3d(${x.toFixed(1)}px, -50%, 0)`;
         }
 
         if (progress > topProgress) {
           topProgress = progress;
-          topName =
-            isDrama && dramaRevealName ? forcedTarget!.nama : cfg.peserta.nama;
+          topName = dramaRevealName ? forcedTarget!.nama : cfg.peserta.nama;
         }
       }
 
@@ -833,7 +802,7 @@ export default function TrackRaceArena({
                         }}
                         className="absolute inset-0 origin-left bg-gradient-to-r from-red-950 to-red-600/80"
                         style={{
-                          transform: "translate3d(0px, 0px, 0) scaleX(0)",
+                          transform: "scaleX(0)",
                           willChange: "transform, opacity",
                         }}
                       />
@@ -848,7 +817,7 @@ export default function TrackRaceArena({
                         }`}
                         style={{
                           transform: "translate3d(0px, -50%, 0)",
-                          willChange: "transform, opacity",
+                          willChange: "transform",
                         }}
                       >
                         <i className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
@@ -857,7 +826,6 @@ export default function TrackRaceArena({
                             pillLabelRefs.current[i] = el;
                           }}
                           className="inline-block max-w-40 truncate"
-                          style={{ willChange: "transform, opacity" }}
                         >
                           {p.nama}
                         </span>
