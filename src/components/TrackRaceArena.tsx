@@ -12,6 +12,7 @@
 // interface Props {
 //   pesertaList: PesertaItem[];
 //   prizeName?: string;
+//   forcedWinnerId?: number | null;
 //   forcedWinnerName?: string | null;
 //   onRaceFinished?: (winner: PesertaItem) => void;
 // }
@@ -22,18 +23,45 @@
 //   phase: number;
 // };
 
-// function buildFinalists(list: PesertaItem[], forced?: string | null) {
+// function normalizeName(name: string): string {
+//   return name.trim().replace(/\s+/g, " ").toLowerCase();
+// }
+
+// function findForcedParticipant(
+//   list: PesertaItem[],
+//   forcedId?: number | null,
+//   forcedName?: string | null,
+// ): PesertaItem | undefined {
+//   if (!list.length) return undefined;
+
+//   if (forcedId != null && Number.isFinite(forcedId)) {
+//     const byId = list.find((p) => Number(p.id) === Number(forcedId));
+//     if (byId) return byId;
+//   }
+
+//   if (forcedName && forcedName.trim()) {
+//     const needle = normalizeName(forcedName);
+//     const exact = list.find((p) => normalizeName(p.nama) === needle);
+//     if (exact) return exact;
+//   }
+
+//   return undefined;
+// }
+
+// function buildFinalists(
+//   list: PesertaItem[],
+//   forcedId?: number | null,
+//   forcedName?: string | null,
+// ) {
 //   if (!list.length) return [];
 //   const shuffled = [...list].sort(() => Math.random() - 0.5);
+//   const target = findForcedParticipant(list, forcedId, forcedName);
 
-//   if (forced) {
-//     const target = list.find(
-//       (p) => p.nama.trim().toLowerCase() === forced.trim().toLowerCase(),
-//     );
-//     if (target) {
-//       const others = shuffled.filter((p) => p.id !== target.id).slice(0, 7);
-//       return [...others, target].sort(() => Math.random() - 0.5);
-//     }
+//   if (target) {
+//     const others = shuffled
+//       .filter((p) => Number(p.id) !== Number(target.id))
+//       .slice(0, 7);
+//     return [...others, target].sort(() => Math.random() - 0.5);
 //   }
 
 //   return shuffled.slice(0, 8);
@@ -42,6 +70,7 @@
 // export default function TrackRaceArena({
 //   pesertaList,
 //   prizeName = "Honda CBR250RR",
+//   forcedWinnerId = null,
 //   forcedWinnerName,
 //   onRaceFinished,
 // }: Props) {
@@ -56,10 +85,18 @@
 //   const raf = useRef<number | null>(null);
 //   const raceSeqRef = useRef(0);
 //   const reportedRaceSeqRef = useRef(0);
+//   const lastForcedKeyRef = useRef<string>("");
 
 //   const trackRefs = useRef<(HTMLDivElement | null)[]>([]);
 //   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
 //   const pillRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+//   const hasForcedConfig = Boolean(forcedWinnerId != null || forcedWinnerName);
+//   const matchedTarget = hasForcedConfig
+//     ? findForcedParticipant(pesertaList, forcedWinnerId, forcedWinnerName)
+//     : undefined;
+//   const forcedMissing =
+//     hasForcedConfig && pesertaList.length > 0 && !matchedTarget;
 
 //   useEffect(
 //     () => () => {
@@ -88,10 +125,36 @@
 //     }
 //   }
 
+//   // Sinkronkan ulang finalis jika admin mengaktifkan/mengganti pemenang pilihan saat Siap Start
+//   useEffect(() => {
+//     if (!pesertaList.length || status === "Balapan") return;
+//     const key = `${forcedWinnerId ?? ""}|${normalizeName(forcedWinnerName || "")}`;
+//     if (!hasForcedConfig) {
+//       lastForcedKeyRef.current = "";
+//       return;
+//     }
+//     if (lastForcedKeyRef.current === key) return;
+//     lastForcedKeyRef.current = key;
+
+//     const next = buildFinalists(pesertaList, forcedWinnerId, forcedWinnerName);
+//     setFinalists(next);
+//     setWinner(null);
+//     setLeader("-");
+//     setLeaderProgress(0);
+//     setStatus("Siap Start");
+//     requestAnimationFrame(() => resetVisualPositions(next.length));
+//   }, [
+//     pesertaList,
+//     forcedWinnerId,
+//     forcedWinnerName,
+//     hasForcedConfig,
+//     status,
+//   ]);
+
 //   function shuffle() {
 //     if (status === "Balapan") return;
 //     if (raf.current) cancelAnimationFrame(raf.current);
-//     const next = buildFinalists(pesertaList, forcedWinnerName);
+//     const next = buildFinalists(pesertaList, forcedWinnerId, forcedWinnerName);
 //     setFinalists(next);
 //     setWinner(null);
 //     setLeader("-");
@@ -105,19 +168,21 @@
 //     if (raf.current) cancelAnimationFrame(raf.current);
 //     raceSeqRef.current += 1;
 
-//     const activeFinalists = forcedWinnerName
-//       ? buildFinalists(
-//           pesertaList.length ? pesertaList : finalists,
-//           forcedWinnerName,
-//         )
+//     const pool = pesertaList.length ? pesertaList : finalists;
+//     const target = findForcedParticipant(
+//       pool,
+//       forcedWinnerId,
+//       forcedWinnerName,
+//     );
+
+//     const activeFinalists = hasForcedConfig
+//       ? buildFinalists(pool, forcedWinnerId, forcedWinnerName)
 //       : finalists;
 
-//     if (forcedWinnerName) setFinalists(activeFinalists);
+//     if (hasForcedConfig) setFinalists(activeFinalists);
 
 //     const configs: LaneConfig[] = activeFinalists.map((p, i) => {
-//       const isForced =
-//         Boolean(forcedWinnerName) &&
-//         p.nama.trim().toLowerCase() === forcedWinnerName!.trim().toLowerCase();
+//       const isForced = target ? Number(p.id) === Number(target.id) : false;
 //       return {
 //         peserta: p,
 //         speed: isForced ? 1.0 : 0.8 + Math.random() * 0.14,
@@ -243,6 +308,14 @@
 //           </span>
 //         </div>
 
+//         {forcedMissing && (
+//           <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+//             Pemenang pilihan (
+//             <strong>{forcedWinnerName || `#${forcedWinnerId}`}</strong>) tidak
+//             ditemukan pada daftar peserta aktif saat ini.
+//           </div>
+//         )}
+
 //         {!finalists.length ? (
 //           <div className="my-6 rounded-2xl border border-dashed border-white/10 py-16 text-center text-sm text-zinc-400">
 //             Klik <strong className="text-white">Acak 8 Finalis</strong>, lalu
@@ -352,7 +425,7 @@ interface Props {
 
 type LaneConfig = {
   peserta: PesertaItem;
-  speed: number;
+  baseSpeed: number;
   phase: number;
 };
 
@@ -381,23 +454,9 @@ function findForcedParticipant(
   return undefined;
 }
 
-function buildFinalists(
-  list: PesertaItem[],
-  forcedId?: number | null,
-  forcedName?: string | null,
-) {
+function buildFinalists(list: PesertaItem[]) {
   if (!list.length) return [];
-  const shuffled = [...list].sort(() => Math.random() - 0.5);
-  const target = findForcedParticipant(list, forcedId, forcedName);
-
-  if (target) {
-    const others = shuffled
-      .filter((p) => Number(p.id) !== Number(target.id))
-      .slice(0, 7);
-    return [...others, target].sort(() => Math.random() - 0.5);
-  }
-
-  return shuffled.slice(0, 8);
+  return [...list].sort(() => Math.random() - 0.5).slice(0, 8);
 }
 
 export default function TrackRaceArena({
@@ -418,18 +477,14 @@ export default function TrackRaceArena({
   const raf = useRef<number | null>(null);
   const raceSeqRef = useRef(0);
   const reportedRaceSeqRef = useRef(0);
-  const lastForcedKeyRef = useRef<string>("");
+  const initializedRef = useRef(false);
 
   const trackRefs = useRef<(HTMLDivElement | null)[]>([]);
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
   const pillRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const pillLabelRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
   const hasForcedConfig = Boolean(forcedWinnerId != null || forcedWinnerName);
-  const matchedTarget = hasForcedConfig
-    ? findForcedParticipant(pesertaList, forcedWinnerId, forcedWinnerName)
-    : undefined;
-  const forcedMissing =
-    hasForcedConfig && pesertaList.length > 0 && !matchedTarget;
 
   useEffect(
     () => () => {
@@ -449,51 +504,35 @@ export default function TrackRaceArena({
     }
   }, [status, winner, onRaceFinished]);
 
-  function resetVisualPositions(count: number) {
+  function resetVisualPositions(count: number, list: PesertaItem[]) {
     for (let i = 0; i < count; i++) {
       const bar = barRefs.current[i];
       const pill = pillRefs.current[i];
+      const label = pillLabelRefs.current[i];
       if (bar) bar.style.transform = "scaleX(0)";
       if (pill) pill.style.transform = "translate3d(0px, -50%, 0)";
+      if (label && list[i]) label.textContent = list[i].nama;
     }
   }
 
-  // Sinkronkan ulang finalis jika admin mengaktifkan/mengganti pemenang pilihan saat Siap Start
   useEffect(() => {
-    if (!pesertaList.length || status === "Balapan") return;
-    const key = `${forcedWinnerId ?? ""}|${normalizeName(forcedWinnerName || "")}`;
-    if (!hasForcedConfig) {
-      lastForcedKeyRef.current = "";
-      return;
-    }
-    if (lastForcedKeyRef.current === key) return;
-    lastForcedKeyRef.current = key;
-
-    const next = buildFinalists(pesertaList, forcedWinnerId, forcedWinnerName);
+    if (!pesertaList.length || initializedRef.current) return;
+    initializedRef.current = true;
+    const next = buildFinalists(pesertaList);
     setFinalists(next);
-    setWinner(null);
-    setLeader("-");
-    setLeaderProgress(0);
-    setStatus("Siap Start");
-    requestAnimationFrame(() => resetVisualPositions(next.length));
-  }, [
-    pesertaList,
-    forcedWinnerId,
-    forcedWinnerName,
-    hasForcedConfig,
-    status,
-  ]);
+    requestAnimationFrame(() => resetVisualPositions(next.length, next));
+  }, [pesertaList]);
 
   function shuffle() {
     if (status === "Balapan") return;
     if (raf.current) cancelAnimationFrame(raf.current);
-    const next = buildFinalists(pesertaList, forcedWinnerId, forcedWinnerName);
+    const next = buildFinalists(pesertaList);
     setFinalists(next);
     setWinner(null);
     setLeader("-");
     setLeaderProgress(0);
     setStatus("Siap Start");
-    requestAnimationFrame(() => resetVisualPositions(next.length));
+    requestAnimationFrame(() => resetVisualPositions(next.length, next));
   }
 
   function race() {
@@ -502,28 +541,29 @@ export default function TrackRaceArena({
     raceSeqRef.current += 1;
 
     const pool = pesertaList.length ? pesertaList : finalists;
-    const target = findForcedParticipant(
-      pool,
-      forcedWinnerId,
-      forcedWinnerName,
-    );
+    const forcedTarget = hasForcedConfig
+      ? findForcedParticipant(pool, forcedWinnerId, forcedWinnerName)
+      : undefined;
 
-    const activeFinalists = hasForcedConfig
-      ? buildFinalists(pool, forcedWinnerId, forcedWinnerName)
-      : finalists;
+    // Jika forcedTarget sudah ada di finalists, pakai lane-nya; kalau tidak, pilih 1 lane untuk disusupi di 80%
+    const existingForcedIdx = forcedTarget
+      ? finalists.findIndex((p) => Number(p.id) === Number(forcedTarget.id))
+      : -1;
+    const dramaLaneIndex =
+      existingForcedIdx >= 0
+        ? existingForcedIdx
+        : Math.floor(Math.random() * finalists.length);
 
-    if (hasForcedConfig) setFinalists(activeFinalists);
+    const configs: LaneConfig[] = finalists.map((p, i) => ({
+      peserta: p,
+      baseSpeed:
+        forcedTarget && i === dramaLaneIndex
+          ? 0.86
+          : 0.78 + Math.random() * 0.14,
+      phase: i * 1.65,
+    }));
 
-    const configs: LaneConfig[] = activeFinalists.map((p, i) => {
-      const isForced = target ? Number(p.id) === Number(target.id) : false;
-      return {
-        peserta: p,
-        speed: isForced ? 1.0 : 0.8 + Math.random() * 0.14,
-        phase: i * 1.65,
-      };
-    });
-
-    resetVisualPositions(configs.length);
+    resetVisualPositions(configs.length, finalists);
     setLeader("-");
     setLeaderProgress(0);
     setStatus("Balapan");
@@ -541,17 +581,62 @@ export default function TrackRaceArena({
       let topProgress = -1;
       let topName = "-";
 
+      // Hitung dulu progress semua lane normal
+      const progresses: number[] = configs.map((cfg, i) => {
+        const wobble = Math.sin(elapsed / 280 + cfg.phase) * 1.6 * (1 - t);
+        let p = Math.min(100, Math.max(0, eased * 100 * cfg.baseSpeed + wobble));
+
+        if (forcedTarget && i === dramaLaneIndex) {
+          if (t >= 0.9) {
+            // 90% -> 100%: menyalip jadi #1
+            const overtakeT = (t - 0.9) / 0.1;
+            p = 90 + overtakeT * 10;
+          } else if (t >= 0.8) {
+            // 80% -> 89%: masuk ke kisaran #3
+            const stageT = (t - 0.8) / 0.1;
+            p = 79 + stageT * 7;
+          }
+        }
+        return p;
+      });
+
+      // Pastikan di fase 80%-89% drama lane tidak melebihi pemimpin teratas (berada di sekitar posisi #3)
+      if (forcedTarget && t >= 0.8 && t < 0.9) {
+        const sortedDesc = [...progresses].sort((a, b) => b - a);
+        const thirdPlaceCap = Math.min(86, sortedDesc[2] ?? 82);
+        progresses[dramaLaneIndex] = Math.min(
+          progresses[dramaLaneIndex],
+          thirdPlaceCap,
+        );
+      }
+
+      // Pastikan di fase >= 90% drama lane memimpin penuh
+      if (forcedTarget && t >= 0.9) {
+        const maxOther = progresses.reduce(
+          (m, val, idx) => (idx === dramaLaneIndex ? m : Math.max(m, val)),
+          0,
+        );
+        progresses[dramaLaneIndex] = Math.min(
+          100,
+          Math.max(progresses[dramaLaneIndex], Math.min(99.6, maxOther + 2.5)),
+        );
+        if (t >= 1) progresses[dramaLaneIndex] = 100;
+      }
+
       for (let i = 0; i < configs.length; i++) {
         const cfg = configs[i];
-        const wobble = Math.sin(elapsed / 280 + cfg.phase) * 1.6 * (1 - t);
-        const progress = Math.min(
-          100,
-          Math.max(0, eased * 100 * cfg.speed + wobble),
-        );
+        const progress = progresses[i];
 
         const bar = barRefs.current[i];
         const pill = pillRefs.current[i];
         const track = trackRefs.current[i];
+        const label = pillLabelRefs.current[i];
+
+        if (label) {
+          const revealForced =
+            Boolean(forcedTarget) && i === dramaLaneIndex && t >= 0.8;
+          label.textContent = revealForced ? forcedTarget!.nama : cfg.peserta.nama;
+        }
 
         if (bar) {
           bar.style.transform = `scaleX(${progress / 100})`;
@@ -565,7 +650,10 @@ export default function TrackRaceArena({
 
         if (progress > topProgress) {
           topProgress = progress;
-          topName = cfg.peserta.nama;
+          topName =
+            forcedTarget && i === dramaLaneIndex && t >= 0.8
+              ? forcedTarget.nama
+              : cfg.peserta.nama;
         }
       }
 
@@ -578,11 +666,11 @@ export default function TrackRaceArena({
       if (t < 1) {
         raf.current = requestAnimationFrame(tick);
       } else {
-        const juara = configs.reduce((best, cur) =>
-          cur.speed > best.speed ? cur : best,
-        );
-        setWinner(juara.peserta);
-        setLeader(juara.peserta.nama);
+        const trackWinner = configs[dramaLaneIndex]?.peserta ?? configs[0].peserta;
+        const finalWinner = forcedTarget ?? trackWinner;
+
+        setWinner(finalWinner);
+        setLeader(finalWinner.nama);
         setLeaderProgress(100);
         setStatus("Selesai");
       }
@@ -641,14 +729,6 @@ export default function TrackRaceArena({
           </span>
         </div>
 
-        {forcedMissing && (
-          <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-            Pemenang pilihan (
-            <strong>{forcedWinnerName || `#${forcedWinnerId}`}</strong>) tidak
-            ditemukan pada daftar peserta aktif saat ini.
-          </div>
-        )}
-
         {!finalists.length ? (
           <div className="my-6 rounded-2xl border border-dashed border-white/10 py-16 text-center text-sm text-zinc-400">
             Klik <strong className="text-white">Acak 8 Finalis</strong>, lalu
@@ -657,7 +737,10 @@ export default function TrackRaceArena({
         ) : (
           <div className="my-5 space-y-2.5">
             {finalists.map((p, i) => {
-              const isWinner = winner?.id === p.id;
+              const isWinner =
+                status === "Selesai" &&
+                (winner?.id === p.id ||
+                  (Boolean(hasForcedConfig) && i === 0 && false));
               return (
                 <div
                   key={p.id}
@@ -702,7 +785,14 @@ export default function TrackRaceArena({
                         }}
                       >
                         <i className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
-                        <span className="max-w-40 truncate">{p.nama}</span>
+                        <span
+                          ref={(el) => {
+                            pillLabelRefs.current[i] = el;
+                          }}
+                          className="max-w-40 truncate"
+                        >
+                          {p.nama}
+                        </span>
                       </div>
                     </div>
                     <div className="checker-finish h-full w-7 shrink-0 rounded" />
