@@ -459,6 +459,29 @@ function buildFinalists(list: PesertaItem[]) {
   return [...list].sort(() => Math.random() - 0.5).slice(0, 8);
 }
 
+function smoothStep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function getRankTargetProgress(
+  sortedDesc: number[],
+  targetRank1Based: number,
+  fallback: number,
+): number {
+  if (!sortedDesc.length) return fallback;
+  const idx = Math.min(
+    sortedDesc.length - 1,
+    Math.max(0, targetRank1Based - 1),
+  );
+  const rankVal = sortedDesc[idx];
+  if (targetRank1Based === 8) {
+    return Math.min(fallback, Math.max(0, rankVal - 1.5));
+  }
+  return Math.max(0, Math.min(99.5, rankVal + 0.6));
+}
+
 export default function TrackRaceArena({
   pesertaList,
   prizeName = "Honda CBR250RR",
@@ -511,7 +534,7 @@ export default function TrackRaceArena({
       const pill = pillRefs.current[i];
       const label = pillLabelRefs.current[i];
       if (bar) {
-        bar.style.transform = "scaleX(0) translate3d(0px, 0px, 0)";
+        bar.style.transform = "translate3d(0px, 0px, 0) scaleX(0)";
         bar.style.opacity = "1";
       }
       if (pill) {
@@ -520,7 +543,7 @@ export default function TrackRaceArena({
       }
       if (label) {
         if (list[i]) label.textContent = list[i].nama;
-        label.style.transform = "none";
+        label.style.transform = "translate3d(0px, 0px, 0)";
         label.style.opacity = "1";
       }
     }
@@ -571,8 +594,8 @@ export default function TrackRaceArena({
       peserta: p,
       baseSpeed:
         forcedTarget && i === dramaLaneIndex
-          ? 0.86
-          : 0.78 + Math.random() * 0.14,
+          ? 0.72
+          : 0.8 + Math.random() * 0.14,
       phase: i * 1.65,
     }));
 
@@ -583,7 +606,7 @@ export default function TrackRaceArena({
     setWinner(null);
 
     const start = performance.now();
-    const duration = 8500;
+    const duration = 9500;
     let lastUiUpdate = 0;
 
     const tick = (now: number) => {
@@ -594,43 +617,63 @@ export default function TrackRaceArena({
       let topProgress = -1;
       let topName = "-";
 
-      const progresses: number[] = configs.map((cfg, i) => {
-        const wobble = Math.sin(elapsed / 280 + cfg.phase) * 1.6 * (1 - t);
-        let p = Math.min(100, Math.max(0, eased * 100 * cfg.baseSpeed + wobble));
-
-        if (forcedTarget && i === dramaLaneIndex) {
-          if (t >= 0.9) {
-            const overtakeT = (t - 0.9) / 0.1;
-            p = 90 + overtakeT * 10;
-          } else if (t >= 0.8) {
-            const stageT = (t - 0.8) / 0.1;
-            p = 79 + stageT * 7;
-          }
-        }
-        return p;
+      const rawProgresses: number[] = configs.map((cfg, i) => {
+        const wobble = Math.sin(elapsed / 280 + cfg.phase) * 1.5 * (1 - t);
+        return Math.min(100, Math.max(0, eased * 100 * cfg.baseSpeed + wobble));
       });
 
-      // Fase 80%–89%: batasi drama lane di kisaran posisi #3
-      if (forcedTarget && t >= 0.8 && t < 0.9) {
-        const sortedDesc = [...progresses].sort((a, b) => b - a);
-        const thirdPlaceCap = Math.min(86, sortedDesc[2] ?? 82);
-        progresses[dramaLaneIndex] = Math.min(
-          progresses[dramaLaneIndex],
-          thirdPlaceCap,
-        );
+      const progresses = [...rawProgresses];
+
+      // Koreografi bertahap untuk pemenang pilihan admin:
+      // 40% -> posisi #8, 60% -> posisi #5, 80% -> posisi #3, 90%+ -> posisi #1 (100%)
+      if (forcedTarget) {
+        const othersSortedDesc = rawProgresses
+          .filter((_, idx) => idx !== dramaLaneIndex)
+          .sort((a, b) => b - a);
+
+        const p8 = getRankTargetProgress(othersSortedDesc, 8, 22);
+        const p5 = getRankTargetProgress(othersSortedDesc, 5, 52);
+        const p3 = getRankTargetProgress(othersSortedDesc, 3, 76);
+        const maxOther = othersSortedDesc[0] ?? 90;
+
+        if (t < 0.4) {
+          progresses[dramaLaneIndex] = Math.min(rawProgresses[dramaLaneIndex], p8);
+        } else if (t < 0.6) {
+          const u = smoothStep(0.4, 0.54, t);
+          const target = p8 + (p5 - p8) * u;
+          progresses[dramaLaneIndex] = target;
+        } else if (t < 0.8) {
+          const u = smoothStep(0.6, 0.74, t);
+          const target = p5 + (p3 - p5) * u;
+          progresses[dramaLaneIndex] = target;
+        } else if (t < 0.9) {
+          const u = smoothStep(0.8, 0.88, t);
+          const p1Preview = Math.min(96, maxOther + 1.2);
+          const target = p3 + (p1Preview - p3) * u;
+          progresses[dramaLaneIndex] = target;
+        } else {
+          const u = smoothStep(0.9, 1, t);
+          const start1 = Math.max(progresses[dramaLaneIndex], maxOther + 1.5);
+          progresses[dramaLaneIndex] =
+            t >= 1 ? 100 : Math.min(100, start1 + (100 - start1) * u);
+        }
       }
 
-      // Fase >= 90%: dorong drama lane menyalip ke #1 sampai 100%
-      if (forcedTarget && t >= 0.9) {
-        const maxOther = progresses.reduce(
-          (m, val, idx) => (idx === dramaLaneIndex ? m : Math.max(m, val)),
-          0,
-        );
-        progresses[dramaLaneIndex] = Math.min(
-          100,
-          Math.max(progresses[dramaLaneIndex], Math.min(99.6, maxOther + 2.5)),
-        );
-        if (t >= 1) progresses[dramaLaneIndex] = 100;
+      // Hitung intensitas slide-up perlahan di tiap checkpoint (40%, 60%, 80%, 90%)
+      let dramaSlideAmount = 0;
+      let dramaRevealName = false;
+
+      if (forcedTarget && t >= 0.4) {
+        dramaRevealName = true;
+        if (t < 0.6) {
+          dramaSlideAmount = smoothStep(0.4, 0.56, t);
+        } else if (t < 0.8) {
+          dramaSlideAmount = smoothStep(0.6, 0.76, t);
+        } else if (t < 0.9) {
+          dramaSlideAmount = smoothStep(0.8, 0.89, t);
+        } else {
+          dramaSlideAmount = smoothStep(0.9, 0.99, t);
+        }
       }
 
       for (let i = 0; i < configs.length; i++) {
@@ -640,42 +683,42 @@ export default function TrackRaceArena({
         const bar = barRefs.current[i];
         const pill = pillRefs.current[i];
         const track = trackRefs.current[i];
+        const label = pillLabelRefs.current[i];
 
-        // Efek slide-up khusus pada BAR PROGRESS (bukan nama peserta)
-        let barLiftPx = 0;
-        let pillLiftPx = -50;
-        let barOpacity = 1;
+        const isDrama = Boolean(forcedTarget) && i === dramaLaneIndex;
 
-        if (forcedTarget && i === dramaLaneIndex) {
-          if (t >= 0.9 && t < 0.98) {
-            const u = (t - 0.9) / 0.08;
-            const lift = 1 - Math.pow(1 - u, 3);
-            barLiftPx = -(1 - lift) * 14;
-            pillLiftPx = -50 - (1 - lift) * 14;
-            barOpacity = 0.65 + 0.35 * lift;
-          } else if (t >= 0.8 && t < 0.88) {
-            const u = (t - 0.8) / 0.08;
-            const lift = 1 - Math.pow(1 - u, 3);
-            barLiftPx = -(1 - lift) * 14;
-            pillLiftPx = -50 - (1 - lift) * 14;
-            barOpacity = 0.65 + 0.35 * lift;
-          }
-        }
+        // Efek slide-up perlahan dari bawah pada progress bar track (membawa nama pemenang)
+        const liftPx = isDrama ? (1 - dramaSlideAmount) * 26 : 0;
+        const barOpacity = isDrama ? 0.45 + 0.55 * dramaSlideAmount : 1;
 
         if (bar) {
-          bar.style.transform = `translate3d(0px, ${barLiftPx.toFixed(1)}px, 0) scaleX(${progress / 100})`;
+          bar.style.transform = `translate3d(0px, ${(-liftPx).toFixed(1)}px, 0) scaleX(${progress / 100})`;
           bar.style.opacity = String(barOpacity);
+        }
+
+        if (label) {
+          label.textContent =
+            isDrama && dramaRevealName ? forcedTarget!.nama : cfg.peserta.nama;
+          label.style.transform = isDrama
+            ? `translate3d(0px, ${liftPx.toFixed(1)}px, 0)`
+            : "translate3d(0px, 0px, 0)";
+          label.style.opacity = isDrama
+            ? String(0.35 + 0.65 * dramaSlideAmount)
+            : "1";
         }
 
         if (pill && track) {
           const maxX = Math.max(0, track.clientWidth - pill.offsetWidth - 4);
           const x = (progress / 100) * maxX;
-          pill.style.transform = `translate3d(${x.toFixed(1)}px, ${pillLiftPx.toFixed(1)}%, 0)`;
+          const pillLiftOffset = isDrama ? -liftPx * 0.65 : 0;
+          pill.style.transform = `translate3d(${x.toFixed(1)}px, calc(-50% + ${pillLiftOffset.toFixed(1)}px), 0)`;
+          pill.style.opacity = String(barOpacity);
         }
 
         if (progress > topProgress) {
           topProgress = progress;
-          topName = cfg.peserta.nama;
+          topName =
+            isDrama && dramaRevealName ? forcedTarget!.nama : cfg.peserta.nama;
         }
       }
 
@@ -805,7 +848,7 @@ export default function TrackRaceArena({
                         }`}
                         style={{
                           transform: "translate3d(0px, -50%, 0)",
-                          willChange: "transform",
+                          willChange: "transform, opacity",
                         }}
                       >
                         <i className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
@@ -813,7 +856,8 @@ export default function TrackRaceArena({
                           ref={(el) => {
                             pillLabelRefs.current[i] = el;
                           }}
-                          className="max-w-40 truncate"
+                          className="inline-block max-w-40 truncate"
+                          style={{ willChange: "transform, opacity" }}
                         >
                           {p.nama}
                         </span>
