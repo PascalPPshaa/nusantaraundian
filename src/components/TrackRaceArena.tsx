@@ -934,6 +934,7 @@ export default function TrackRaceArena({
 }: Props) {
   const [finalists, setFinalists] = useState<PesertaItem[]>([]);
   const [displayOrder, setDisplayOrder] = useState<number[]>([]);
+  const [surgeLanes, setSurgeLanes] = useState<Record<number, boolean>>({});
   const [winner, setWinner] = useState<PesertaItem | null>(null);
   const [status, setStatus] = useState<"Siap Start" | "Balapan" | "Selesai">(
     "Siap Start",
@@ -946,9 +947,13 @@ export default function TrackRaceArena({
   const reportedRaceSeqRef = useRef(0);
   const initializedRef = useRef(false);
   const winnerLaneIndexRef = useRef<number | null>(null);
+  const surgeTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>(
+    {},
+  );
 
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const prevTopsRef = useRef<number[]>([]);
+  const prevSlotByLaneRef = useRef<Record<number, number>>({});
   const trackRefs = useRef<(HTMLDivElement | null)[]>([]);
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
   const pillRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -958,6 +963,7 @@ export default function TrackRaceArena({
   useEffect(
     () => () => {
       if (raf.current) cancelAnimationFrame(raf.current);
+      Object.values(surgeTimersRef.current).forEach(clearTimeout);
     },
     [],
   );
@@ -973,13 +979,26 @@ export default function TrackRaceArena({
     }
   }, [status, winner, onRaceFinished]);
 
-  // FLIP animation saat urutan baris #1-#8 berubah (slide up / slide down antar lane)
+  // FLIP animation + highlight tipis saat bar naik peringkat
   useEffect(() => {
     if (!displayOrder.length) return;
     const prevTops = prevTopsRef.current;
+    const prevSlots = prevSlotByLaneRef.current;
     const nextTops: number[] = [];
+    const nextSlots: Record<number, number> = {};
+    const newlyClimbed: number[] = [];
 
     displayOrder.forEach((laneIdx, slotPos) => {
+      nextSlots[laneIdx] = slotPos;
+      const oldSlot = prevSlots[laneIdx];
+      if (
+        status === "Balapan" &&
+        typeof oldSlot === "number" &&
+        slotPos < oldSlot
+      ) {
+        newlyClimbed.push(laneIdx);
+      }
+
       const el = rowRefs.current[slotPos];
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -991,17 +1010,41 @@ export default function TrackRaceArena({
         el.style.transition = "none";
         el.style.transform = `translate3d(0, ${deltaY.toFixed(1)}px, 0)`;
         requestAnimationFrame(() => {
-          el.style.transition = "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
+          el.style.transition =
+            "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
           el.style.transform = "translate3d(0, 0, 0)";
         });
       }
     });
 
     prevTopsRef.current = nextTops;
-  }, [displayOrder]);
+    prevSlotByLaneRef.current = nextSlots;
+
+    if (newlyClimbed.length) {
+      setSurgeLanes((curr) => {
+        const copy = { ...curr };
+        newlyClimbed.forEach((laneIdx) => {
+          copy[laneIdx] = true;
+          if (surgeTimersRef.current[laneIdx]) {
+            clearTimeout(surgeTimersRef.current[laneIdx]);
+          }
+          surgeTimersRef.current[laneIdx] = setTimeout(() => {
+            setSurgeLanes((prev) => {
+              const next = { ...prev };
+              delete next[laneIdx];
+              return next;
+            });
+          }, 420);
+        });
+        return copy;
+      });
+    }
+  }, [displayOrder, status]);
 
   function resetVisualPositions(count: number) {
     prevTopsRef.current = [];
+    prevSlotByLaneRef.current = {};
+    setSurgeLanes({});
     for (let i = 0; i < count; i++) {
       const bar = barRefs.current[i];
       const pill = pillRefs.current[i];
@@ -1053,8 +1096,7 @@ export default function TrackRaceArena({
       ? findForcedParticipant(pool, forcedWinnerId, forcedWinnerName)
       : undefined;
 
-    // Pastikan peserta pilihan admin ada di lintasan (atau masuk ke salah satu lane)
-    let activeFinalists = [...finalists];
+    const activeFinalists = [...finalists];
     let forcedLaneIndex = -1;
 
     if (forcedTarget) {
@@ -1073,8 +1115,8 @@ export default function TrackRaceArena({
       peserta: p,
       baseSpeed: 0.78 + Math.random() * 0.16,
       phase: Math.random() * Math.PI * 2,
-      waveAmp: 8 + Math.random() * 10,
-      waveFreq: 0.0045 + Math.random() * 0.0035,
+      waveAmp: 11 + Math.random() * 12,
+      waveFreq: 0.005 + Math.random() * 0.004,
     }));
 
     const initialOrder = configs.map((_, i) => i);
@@ -1111,7 +1153,7 @@ export default function TrackRaceArena({
 
         let progress = Math.min(
           100,
-          Math.max(0, eased * 100 * cfg.baseSpeed + wave * 0.28),
+          Math.max(0, eased * 100 * cfg.baseSpeed + wave * 0.25),
         );
 
         if (isForced) {
@@ -1122,15 +1164,14 @@ export default function TrackRaceArena({
           progress = Math.min(97.5, Math.max(prevProgress[i], progress));
         }
 
-        // Progress bar tetap jalan mulus tanpa berhenti mundur
+        // Progress bar tetap jalan mulus tanpa berhenti/mundur
         progress = Math.max(prevProgress[i], progress);
         prevProgress[i] = progress;
         progresses[i] = progress;
 
-        // Skor klasemen (naik-turun acak saat balapan; di akhir forcedLaneIndex pasti #1)
         const score = isForced
-          ? progress + wave * 1.35 + smoothStep(0.82, 1, t) * 45
-          : progress + wave * 1.35;
+          ? progress + wave * 1.65 + smoothStep(0.82, 1, t) * 50
+          : progress + wave * 1.65;
         rankScores[i] = score;
 
         const bar = barRefs.current[i];
@@ -1149,8 +1190,7 @@ export default function TrackRaceArena({
         }
       }
 
-      // Update urutan slide up / slide down secara berkala agar tidak patah per frame
-      if (now - lastReorder >= 420 || t >= 1) {
+      if (now - lastReorder >= 300 || t >= 1) {
         lastReorder = now;
         const nextOrder = configs
           .map((_, i) => i)
@@ -1179,7 +1219,8 @@ export default function TrackRaceArena({
           t >= 1 && forcedTarget
             ? forcedLaneIndex
             : rankScores.reduce(
-                (bestIdx, val, idx) => (val > rankScores[bestIdx] ? idx : bestIdx),
+                (bestIdx, val, idx) =>
+                  val > rankScores[bestIdx] ? idx : bestIdx,
                 0,
               );
         setLeader(configs[leaderIdx]?.peserta.nama ?? "-");
@@ -1267,6 +1308,7 @@ export default function TrackRaceArena({
               const p = finalists[laneIdx];
               if (!p) return null;
               const isWinner = status === "Selesai" && winner?.id === p.id;
+              const isSurging = Boolean(surgeLanes[laneIdx]);
               return (
                 <div
                   key={p.id}
@@ -1276,7 +1318,9 @@ export default function TrackRaceArena({
                   className={`relative h-[56px] overflow-hidden rounded-xl border bg-[#0f0f12] p-2 ${
                     isWinner
                       ? "border-amber-400 shadow-[0_0_18px_rgba(245,158,11,.25)]"
-                      : "border-white/10"
+                      : isSurging
+                        ? "border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,.15)]"
+                        : "border-white/10"
                   }`}
                 >
                   <div className="flex h-full items-center gap-2">
